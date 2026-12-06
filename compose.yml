@@ -12,8 +12,8 @@ services:
       - cargo-registry:/usr/local/cargo/registry        # - [DOCKER] volume
       - node-modules:/workspace/frontend/node_modules   # keep node_modules off the macOS bind mount - [DOCKER] volume
       - claude-config:/home/dev/.claude-config          # Claude Code login, settings, history: survives rebuilds - [DOCKER] volume
+    env_file: .env                    # ES_URL and other app settings; .env is the single source of truth
     environment:
-      ES_URL: http://elasticsearch:9200
       CLAUDE_CONFIG_DIR: /home/dev/.claude-config
     ports:
       - "8080:8080"                   # Rust API: arxiv-search serve → http://localhost:8080

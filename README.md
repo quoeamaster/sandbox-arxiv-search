@@ -21,7 +21,7 @@ It is also a **vibe coding playground**: the whole project is built with Claude 
         ▼
  ┌────────────────────────┐   bulk index    ┌─────────────────────┐
  │ Rust: arxiv-search     │ ──────────────▶ │ Elasticsearch 9     │
- │  • ingest (CLI)        │                 │  index: papers      │
+ │  • ingest (CLI)        │                 │  alias: arxiv       │
  │  • serve  (API :8080)  │ ◀────────────── │  (:9200, localhost) │
  └────────────────────────┘   search query  └─────────────────────┘
         ▲  JSON / HTTP
@@ -31,6 +31,8 @@ It is also a **vibe coding playground**: the whole project is built with Claude 
  │  frontend/             │
  └────────────────────────┘
 ```
+
+The Elasticsearch schema is managed as numbered migrations in `resources/es-migrations/`. The backend only uses the alias `arxiv`, which currently points to `arxiv-v1`. See [docs/es-migrations.md](docs/es-migrations.md).
 
 ### Tech stack
 

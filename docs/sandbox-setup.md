@@ -8,7 +8,7 @@ Supporting files:
 |------|---------|
 | `compose.yml` | Defines the `dev` (sandbox) and `elasticsearch` services, mounts, ports and volumes |
 | `docker/sandbox.Dockerfile` | Builds the sandbox image (Rust, Node.js, tooling, Claude Code, add a non-root user - application user) |
-| `.env` | Host-specific settings read automatically by Docker Compose (e.g. `ARXIV_DATA_DIR`) |
+| `.env` | Host-specific settings: Compose reads them for substitution (e.g. `ARXIV_DATA_DIR`), and `env_file` passes them into the `dev` container (e.g. `ES_URL`). Copy from `.env.example`. |
 
 ---
 
@@ -72,10 +72,13 @@ Create `compose.yml` at the repo root (full content in [Resources § 3.2](#32-co
 
 ### Step 3: Create the `.env` file
 
-Create `.env` at the repo root to point Compose at the data dump on **your** machine (see [Resources § 3.3](#33-env)). If omitted, `~/data/arxiv` is used.
+Copy `.env.example` to `.env` at the repo root (see [Resources § 3.3](#33-env)):
+- Set `ARXIV_DATA_DIR` to the data dump on **your** machine. If it's omitted, `~/data/arxiv` is used.
+- Keep `ES_URL`. The `dev` container needs it, because `compose.yml` loads `.env` into the container with `env_file`, and Compose fails if `.env` is missing.
 
 ```dotenv
 ARXIV_DATA_DIR=/absolute/path/to/your/arxiv/data
+ES_URL=http://elasticsearch:9200
 ```
 
 ### Step 4: Build and start
@@ -140,10 +143,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && node --version && npm --version
 
 # Non-root user; give it ownership of the Cargo home and the volume mount points.
+# /usr/local/cargo/registry must exist in the image so the cargo-registry volume starts out owned by dev.
 RUN useradd -m -s /bin/bash dev \
-    && chown -R dev:dev /usr/local/cargo \
-    && mkdir -p /target /home/dev/.claude-config /workspace/frontend/node_modules \
-    && chown -R dev:dev /target /home/dev/.claude-config /workspace
+    && mkdir -p /target /usr/local/cargo/registry /home/dev/.claude-config /workspace/frontend/node_modules \
+    && chown -R dev:dev /target /usr/local/cargo /home/dev/.claude-config /workspace
 
 USER dev
 # Claude Code via the native installer (binary goes to ~/.local/bin, no npm needed).
@@ -177,8 +180,8 @@ services:
       - cargo-registry:/usr/local/cargo/registry
       - node-modules:/workspace/frontend/node_modules   # keep node_modules off the macOS bind mount
       - claude-config:/home/dev/.claude-config          # Claude Code login, settings, history: survives rebuilds
+    env_file: .env                    # ES_URL and other app settings; .env is the single source of truth
     environment:
-      ES_URL: http://elasticsearch:9200
       CLAUDE_CONFIG_DIR: /home/dev/.claude-config
     ports:
       - "8080:8080"                   # Rust API: arxiv-search serve → http://localhost:8080
@@ -221,9 +224,17 @@ volumes:
 # Absolute path on the HOST to the arXiv data dump; mounted read-only at /data.
 # Falls back to ~/data/arxiv when unset.
 ARXIV_DATA_DIR=/absolute/path/to/your/arxiv/data
+
+# Elasticsearch URL for the backend and the scripts in scripts/ and tests/es/.
+# compose.yml passes this file into the dev container (env_file: .env).
+ES_URL=http://elasticsearch:9200
 ```
 
-Docker Compose reads `.env` from the project root automatically; no flag is needed.
+Docker Compose reads `.env` from the project root automatically, with no flag needed, and uses it in two ways:
+- **Substitution:** `${ARXIV_DATA_DIR}` inside `compose.yml`.
+- **Container environment:** `env_file: .env` passes every key into the `dev` container. That's how `ES_URL` reaches `scripts/es-migrate.sh`, the smoke tests and the backend.
+
+The backend also reads `.env` itself (dotenvy), so a variable already set in the environment wins over the file. After changing `.env`, recreate the container with `docker compose up -d dev`.
 
 ---
 
