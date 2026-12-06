@@ -1,0 +1,50 @@
+services:
+  dev:
+    # build the image for vibe-coding (instruction from sandbox.Dockerfile)
+    build:
+      context: docker
+      dockerfile: sandbox.Dockerfile      # built automatically on first `up`; use --build after edits
+    container_name: arxiv-dev
+    volumes:
+      - ./:/workspace                                   # the ONLY writable host folder (this repo) - {MOUNT} point
+      - ${ARXIV_DATA_DIR:-~/data/arxiv}:/data:ro        # the 5 GB arXiv dump, read-only (read from .env file automatically if provided) - {MOUNT} point
+      - cargo-target:/target                            # fast builds: keep target/ off the macOS bind mount - [DOCKER] volume
+      - cargo-registry:/usr/local/cargo/registry        # - [DOCKER] volume
+      - node-modules:/workspace/frontend/node_modules   # keep node_modules off the macOS bind mount - [DOCKER] volume
+      - claude-config:/home/dev/.claude-config          # Claude Code login, settings, history: survives rebuilds - [DOCKER] volume
+    environment:
+      ES_URL: http://elasticsearch:9200
+      CLAUDE_CONFIG_DIR: /home/dev/.claude-config
+    ports:
+      - "8080:8080"                   # Rust API: arxiv-search serve → http://localhost:8080
+      - "5173:5173"                   # Vite dev server: npm run dev -- --host 0.0.0.0
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.1.0   # bump to the current 9.x tag
+    container_name: arxiv-es
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false  # local-only dev; never expose this port publicly
+      - ES_JAVA_OPTS=-Xms4g -Xmx4g    # lower to 2g if your Mac is tight on RAM
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    volumes:
+      - esdata:/usr/share/elasticsearch/data  # - [DOCKER] volume
+    ports:
+      - "127.0.0.1:9200:9200"         # optional: curl ES from the Mac, bound to localhost only
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+volumes:
+  cargo-target: {}
+  cargo-registry: {}
+  node-modules: {}
+  claude-config: {}
+  esdata: {}
