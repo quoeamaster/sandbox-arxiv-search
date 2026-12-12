@@ -11,9 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 async fn health_is_200_with_real_es() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = router(AppState {
-        es: common::es_client(),
-    });
+    let app = router(AppState::new(common::es_client()));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let mut stream = TcpStream::connect(addr).await.unwrap();

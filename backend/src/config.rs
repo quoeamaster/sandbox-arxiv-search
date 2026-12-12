@@ -8,6 +8,7 @@ use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use axum::http::HeaderValue;
 use elasticsearch::http::Url;
 use tracing_subscriber::EnvFilter;
 
@@ -16,6 +17,7 @@ use crate::cli::GlobalArgs;
 pub const ENV_ES_URL: &str = "ES_URL";
 pub const ENV_LOG_LEVEL: &str = "RUST_LOG";
 pub const ENV_BIND_ADDR: &str = "BIND_ADDR";
+pub const ENV_CORS_ORIGINS: &str = "CORS_ORIGINS";
 
 pub const DEFAULT_LOG_LEVEL: &str = "info";
 pub const DEFAULT_BIND_ADDR: &str = "0.0.0.0:8080";
@@ -30,6 +32,8 @@ pub enum ConfigError {
     InvalidLogLevel { value: String, reason: String },
     #[error("invalid bind address `{value}`: {reason}")]
     InvalidBindAddr { value: String, reason: String },
+    #[error("invalid CORS_ORIGINS entry `{value}`: {reason}")]
+    InvalidCorsOrigin { value: String, reason: String },
     #[error("cannot load env file {path}: {reason}")]
     EnvFile { path: PathBuf, reason: String },
 }
@@ -141,6 +145,43 @@ pub fn resolve_bind(cli: Option<&str>, env: &EnvLayers) -> Result<SocketAddr, Co
             value: value.clone(),
             reason: e.to_string(),
         })
+}
+
+/// `CORS_ORIGINS` from the env layers (hub Q17). Empty list = no CORS layer.
+pub fn resolve_cors(env: &EnvLayers) -> Result<Vec<HeaderValue>, ConfigError> {
+    parse_cors_origins(env.get(ENV_CORS_ORIGINS).as_deref())
+}
+
+/// Comma-separated `http(s)://host[:port]` origins; whitespace and empty entries are ignored.
+pub fn parse_cors_origins(raw: Option<&str>) -> Result<Vec<HeaderValue>, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(parse_cors_origin)
+        .collect()
+}
+
+fn parse_cors_origin(value: &str) -> Result<HeaderValue, ConfigError> {
+    let invalid = |reason: &str| ConfigError::InvalidCorsOrigin {
+        value: value.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let url = Url::parse(value).map_err(|e| invalid(&e.to_string()))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(invalid("scheme must be http or https"));
+    }
+    if url.host_str().is_none() {
+        return Err(invalid("missing host"));
+    }
+    // An origin is scheme://host[:port] only: `Url` normalises "http://a" to path "/".
+    let bare = url.path() == "/" && url.query().is_none() && url.fragment().is_none();
+    if !bare || value.trim_end_matches('/') != value {
+        return Err(invalid("an origin has no path, query or trailing slash"));
+    }
+    HeaderValue::from_str(value).map_err(|e| invalid(&e.to_string()))
 }
 
 fn parse_es_url(value: &str) -> Result<Url, ConfigError> {
@@ -279,6 +320,55 @@ mod tests {
         assert!(
             matches!(err, ConfigError::InvalidBindAddr { ref value, .. } if value == "localhost")
         );
+    }
+
+    // U6 (sub-PRD #4): CORS_ORIGINS parsing
+    #[test]
+    fn cors_unset_or_empty_gives_no_origins() {
+        assert!(parse_cors_origins(None).unwrap().is_empty());
+        assert!(parse_cors_origins(Some("")).unwrap().is_empty());
+        assert!(parse_cors_origins(Some(" , ")).unwrap().is_empty());
+        assert!(resolve_cors(&layers(&[], &[])).unwrap().is_empty());
+    }
+
+    #[test]
+    fn cors_one_and_several_origins_with_whitespace() {
+        let one = parse_cors_origins(Some("http://localhost:5173")).unwrap();
+        assert_eq!(one, vec![HeaderValue::from_static("http://localhost:5173")]);
+
+        let env = layers(
+            &[],
+            &[(
+                "CORS_ORIGINS",
+                " http://localhost:5173 ,https://example.org,, ",
+            )],
+        );
+        let many = resolve_cors(&env).unwrap();
+        assert_eq!(
+            many,
+            vec![
+                HeaderValue::from_static("http://localhost:5173"),
+                HeaderValue::from_static("https://example.org"),
+            ]
+        );
+    }
+
+    #[test]
+    fn cors_invalid_origins_are_rejected() {
+        for bad in [
+            "localhost:5173",
+            "ftp://host",
+            "http://host/path",
+            "http://host/",
+            "http://host?x=1",
+            "not a url",
+        ] {
+            let err = parse_cors_origins(Some(bad)).unwrap_err();
+            assert!(
+                matches!(err, ConfigError::InvalidCorsOrigin { ref value, .. } if value == bad),
+                "{bad}: {err}"
+            );
+        }
     }
 
     // U4: env file handling

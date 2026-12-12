@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::Context;
+use axum::http::HeaderValue;
 use elasticsearch::Elasticsearch;
 use tokio::net::TcpListener;
 use tokio::time::Instant;
@@ -16,7 +17,11 @@ use crate::es::{self, EsStatus};
 const ES_RETRY_EVERY: Duration = Duration::from_secs(2);
 const ES_WAIT_MAX: Duration = Duration::from_secs(60);
 
-pub async fn run(config: &Config, bind: SocketAddr) -> anyhow::Result<()> {
+pub async fn run(
+    config: &Config,
+    bind: SocketAddr,
+    cors_origins: Vec<HeaderValue>,
+) -> anyhow::Result<()> {
     let client =
         es::build_client(&config.es_url).context("cannot build the Elasticsearch client")?;
     let listener = TcpListener::bind(bind)
@@ -27,13 +32,28 @@ pub async fn run(config: &Config, bind: SocketAddr) -> anyhow::Result<()> {
         es_url = %config.es_url,
         "arxiv-search API listening"
     );
+    if cors_origins.is_empty() {
+        tracing::info!("CORS disabled (CORS_ORIGINS not set)");
+    } else {
+        let origins: Vec<&str> = cors_origins
+            .iter()
+            .filter_map(|o| o.to_str().ok())
+            .collect();
+        tracing::info!(origins = ?origins, "CORS enabled");
+    }
 
     tokio::spawn(wait_for_es(client.clone()));
 
-    axum::serve(listener, api::router(AppState { es: client }))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server error")?;
+    axum::serve(
+        listener,
+        api::router(AppState {
+            es: client,
+            cors_origins,
+        }),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server error")?;
     tracing::info!("server stopped");
     Ok(())
 }

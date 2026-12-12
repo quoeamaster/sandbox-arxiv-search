@@ -46,7 +46,7 @@ One binary with subcommands:
 |---|---|---|
 | `arxiv-search serve` | REST API and static files on `0.0.0.0:8080` | 1 |
 | `arxiv-search ingest <file>` | stream the NDJSON dump into ES through the alias `arxiv` | 1 |
-| `arxiv-search migrate [--status]` | Rust port of `scripts/es-migrate.sh`, with the same file format and the same `arxiv-migrations` tracking index. **High priority:** starts right after the bulk ingest. | 2 |
+| `arxiv-search migrate [--status]` | Rust port of `scripts/es-migrate.sh`, with the same file format and the same `arxiv-migrations` tracking index. Lowest priority (Q14); until then use `scripts/es-migrate.sh`. | later |
 | `arxiv-search admin …` | admin tooling, e.g. reindex v1→v2, alias swap, index stats | later |
 
 Each option can come from a CLI flag, an env var, `.env` or a default, in that order of precedence. clap's `env` feature handles this: `#[arg(long, env = "ES_URL")]`.
@@ -62,7 +62,7 @@ See sub-PRD #1.
 
 ### M2. Config (`.env`)
 - At startup, `dotenvy` loads `.env` if it exists. Real env vars win over `.env`. Then a typed `Config` struct is built and validated, and the binary fails fast with a clear message if anything is missing.
-- Planned keys: `ES_URL`, `BIND_ADDR`, `STATIC_DIR`, `RUST_LOG`. Ingest settings (`INGEST_BATCH_SIZE`, `INGEST_CONCURRENCY`) are added by the ingest PRD.
+- Planned keys: `ES_URL`, `BIND_ADDR`, `STATIC_DIR`, `RUST_LOG`, `CORS_ORIGINS` (#4, Q17). Ingest settings (`INGEST_BATCH_SIZE`, `INGEST_CONCURRENCY`) are added by the ingest PRD.
 - **Where `ES_URL` lives today:** in `compose.yml`, under `services.dev.environment`. It isn't in a script or in `.env`. `scripts/es-migrate.sh` and `tests/es/smoke-arxiv-v1.sh` read it from the container environment.
 - **Decided move (Q4):** `compose.yml` stops naming `ES_URL`. The value lives only in `.env`:
   1. add `ES_URL=http://elasticsearch:9200` to `.env`. Also add it to `.env.example` as a hint, because `.env.example` is the only env file kept in git.
@@ -83,12 +83,12 @@ See sub-PRD #1.
 
 ### M4. REST API (`serve`, `axum`)
 - Every route sits under the `/api` prefix, so API routes never collide with static paths.
-- Initial endpoints (sketch, specified in their own PRD):
-  - `GET /api/health`
-  - `GET /api/search?q=&category=&from=&to=&page=`
-  - `GET /api/papers/{id}`
-  - `GET /api/facets`
-- Middleware (`tower-http`): request tracing, gzip/br compression, request-size limits, timeouts, and CORS (dev only, if needed).
+- Endpoints (detail: sub-PRD #4):
+  - `GET /api/health` (unversioned, ops)
+  - `GET /api/v1/search?q=&operator=&category=&from=&to=&author=&license=&sort=&page=&size=`: results include facets (categories, years), so there's no separate `/facets` endpoint
+  - `GET /api/v1/papers/{id}`
+- Versioned paths `/api/v1/…` (Q15); `q` goes through a typed Query DSL only (Q16).
+- Middleware (`tower-http`): request tracing, gzip/br compression, request-size limits, timeouts (10 s on ES calls), and CORS from `CORS_ORIGINS` (Q17).
 - Graceful shutdown on SIGTERM/SIGINT.
 
 ### M5. Static file serving (`serve`, `tower-http::services::ServeDir`)
@@ -103,8 +103,11 @@ See sub-PRD #1.
 - Batches docs into `_bulk` requests to the alias `arxiv` with `_id = id`, so a re-ingest overwrites instead of duplicating. Several batches are in flight at once, and 429s and transport errors are retried with backoff.
 - Any bulk item that fails with a mapping error is resent to `arxiv-rogue-v1` with the bulk error as `rogue_reason` (see `docs/prd/arxiv-index-schema-v1.md` §4).
 - `--limit N` for sample runs, a progress bar, and a final summary (read / indexed / rogue / failed / elapsed).
-- Optional speed-ups for the full load: set `refresh_interval: -1` during the load, then restore it. Decided in the detailed PRD.
+- Load mode (Q9): Heavy (CLI default) sets `refresh_interval: -1` on the write index during the load and restores it at the end, also on abort and interrupt. Light (`--light`, or `--limit`) leaves settings alone. A stale `-1` at start is reset to `1s` with a warning. Detail: sub-PRD #2.
+- Duplicate ids (Q13): main docs carry an external version (`update_date`, then line number), so the newest copy wins; the report counts the other copies as `overwrite`.
+- **Later:** a configurable id field (`--id-field`) for datasets without `id`. Out of scope for #2.
 - **Later:** a file-upload API (`POST /api/admin/ingest`, streamed body) reuses the same ingest core, which reads from any `AsyncBufRead`, either a file or a request body. The job runs in the background and the client polls its status.
+  - Priority (Q14): lowest; until then use the CLI `ingest`.
   - Scope (Q3): uploads can be the full ~5 GB dump. The body is streamed to the ingest core and never buffered in memory or saved whole to disk.
   - Security (Q3): no auth, because the API only runs locally. Auth is required before the API is exposed beyond localhost.
 
@@ -125,7 +128,7 @@ See sub-PRD #1.
 | REST API | `axum`, `tower`, `tower-http` (`trace`, `compression-gzip`, `compression-br`, `cors`, `limit`, `timeout`) |
 | Static files | `tower-http` (`fs`: `ServeDir` and a `ServeFile` fallback) |
 | Serialization | `serde` (`derive`), `serde_json` |
-| Ingest | `tokio` (`io-util` line streaming), `futures` (`buffer_unordered` for concurrency), `indicatif` (progress), `backoff` or a hand-written retry |
+| Ingest | `tokio` (`io-util` line streaming), `futures` (`buffer_unordered` for concurrency), `indicatif` (progress), hand-written retry, `tokio-util` (`CancellationToken`) (confirmed in #2); dev: `uuid` for test ids |
 | Upload (later) | `axum` streamed `Body` (`tokio-util` `StreamReader` to adapt it to `AsyncBufRead`) |
 | Migrate | `sha2` (checksum, same as `sha256sum` in the bash runner), `serde_json` |
 | Errors and logging | `thiserror`, `anyhow`, `tracing`, `tracing-subscriber` (`env-filter`, `fmt`) |
@@ -153,26 +156,38 @@ Answered 2026-12-06. New questions are added here as they come up.
 | Q2 | Static files | Served from disk. `STATIC_DIR` is the absolute path of the build folder. No embedding. |
 | Q3 | Upload ingest | The full ~5 GB dump is allowed, and the upload is streamed. Localhost only, no auth for now. Auth is needed before any wider exposure. |
 | Q4 | `ES_URL` location | Only in `.env` (hint in `.env.example`). `compose.yml` stops naming it and uses `env_file: .env`. |
-| Q5 | Rust `migrate` port | The bash runner stays for now. The port gets its own sub-PRD with high priority, starting right after the bulk ingest (#2) is done. |
+| Q5 | Rust `migrate` port | The bash runner `scripts/es-migrate.sh` stays. The port gets its own sub-PRD (#3), now the lowest priority (Q14, 2026-12-12) instead of "right after #2". |
 | Q6 | Global CLI options | `--es-url`, `--log-level` and `--env-file` are global. The precedence is CLI > env > `.env` > default. (#1) |
 | Q7 | `/api/health` shape | Two statuses: `api` and `elasticsearch` (`ok`, `unavailable` or `error`). ES `yellow` counts as ok. HTTP 200 only when ES is ok, otherwise 503. `serve` starts even when ES is down. (#1) |
 | Q8 | Module file layout | `foo.rs` + `foo/` (Rust 2018+ style), no `mod.rs`. Large modules are split by concern (e.g. `es/client.rs`, `es/health.rs`). Enforced by `clippy::mod_module_files`. Exception: `tests/common/mod.rs`. |
+| Q9 | Ingest load mode | Heavy (CLI default): `refresh_interval: -1` during the load, restored at the end. Light: settings untouched. Every run resets a stale `-1` to `1s`, logs a WARN and adds it to the report `warnings: {count, context}`. (#2) |
+| Q10 | Bad input lines | Invalid JSON or no string `id` → `arxiv-rogue-v1`, `_id = <source>#L<N>`, raw line in `raw`. Any non-retryable bulk item error also goes to rogue. (#2) |
+| Q11 | Ingest exit codes | 0 completed (rogue allowed), 1 failed docs / abort, 2 usage, 130 interrupted. (#2) |
+| Q12 | Ingest resume | `--skip N`; the report prints `last_acked_line`. Re-ingest is safe because `_id = id`. (#2) |
+| Q13 | Duplicate ids in the input | Newest copy wins: `version = yyyymmdd(update_date) × 10^9 + line`, `version_type: external_gte`; missing date → 0. Report field `overwrite` = copies that replaced or lost to a doc with the same id (93 in today's dump). (#2) |
+| Q14 | Roadmap priority (2026-12-12) | Order: #4 REST search API → frontend hub PRD (F0) + Vue scaffold (F1) → #5 → #6 → #7 → #3. #3 and #6 are deferred: `scripts/es-migrate.sh` and the CLI `ingest` cover them meanwhile. |
+| Q15 | API path versioning (2026-12-12) | Public routes live under `/api/v1/…`; `/api/health` stays unversioned. Breaking shape changes go to a new `/api/vN`. (#4) |
+| Q16 | Search query building (2026-12-12) | User input `q` is never passed to `query_string` / `simple_query_string`. A pure builder makes a typed Query DSL `bool` query (`combined_fields` + `filter` clauses + `aggs`). (#4, A1) |
+| Q17 | CORS (2026-12-12) | `CORS_ORIGINS` in `.env` (comma-separated). Unset → no CORS layer. Same-origin in production (#5). (#4) |
+| Q18 | `q` operator (2026-12-12) | Default `and`: every word must match, across the searched fields (`combined_fields`, not `best_fields`). `operator=or` is opt-in. The response echoes `operator` (`null` without `q`). (#4 A1) |
 
 ## 7. Sub-PRDs (roadmap)
 
 Each row becomes a link once the sub-PRD file exists (§0).
 
-| # | Sub-PRD file | Covers | Depends on | Status |
-|---|---|---|---|---|
-| 1 | [`backend-scaffold-and-config.md`](rust-backend-sub-prds/backend-scaffold-and-config.md) | crate scaffold, CLI skeleton, config / `.env` (incl. `ES_URL` move), ES 8.x client vs 9.1 check, logging, errors | – | Done 2026-12-06 |
-| 2 | `bulk-ingest-cli.md` | M6 ingest CLI and the full-dump load for v2 analysis | 1 | Not started |
-| 3 | `rust-migrate.md` | `migrate` port of `scripts/es-migrate.sh` (**high priority**, Q5) | 2 | Not started |
-| 4 | `rest-api-search.md` | M4 endpoints, query DSL, pagination, facets | 1 | Not started |
-| 5 | `static-file-serving.md` | M5 static serving, SPA fallback, caching | 1, frontend scaffold | Not started |
-| 6 | `ingest-upload-api.md` | streamed file-upload ingest, background jobs | 2 | Not started |
-| 7 | `admin-tooling.md` | admin commands (reindex, alias swap, stats) | 3 | Not started |
+| # | Sub-PRD file | Covers | Depends on | Priority | Status |
+|---|---|---|---|---|---|
+| 1 | [`backend-scaffold-and-config.md`](rust-backend-sub-prds/backend-scaffold-and-config.md) | crate scaffold, CLI skeleton, config / `.env` (incl. `ES_URL` move), ES 8.x client vs 9.1 check, logging, errors | – | – | Done 2026-12-06 |
+| 2 | [`bulk-ingest-cli.md`](rust-backend-sub-prds/bulk-ingest-cli.md) | M6 ingest CLI and the full-dump load for v2 analysis | 1 | – | Done 2026-12-08 |
+| 4 | [`rest-api-search.md`](rust-backend-sub-prds/rest-api-search.md) | M4 endpoints, query DSL, pagination, facets | 1 | 1 (most urgent) | Done 2026-12-12 |
+| 5 | `static-file-serving.md` | M5 static serving, SPA fallback, caching | 1, frontend scaffold | 3 | Not started |
+| 6 | `ingest-upload-api.md` | streamed file-upload ingest, background jobs; until then use the CLI `ingest` | 2 | 4 | Not started |
+| 7 | `admin-tooling.md` | admin commands (reindex, alias swap, stats) | 3 | 5 | Not started |
+| 3 | `rust-migrate.md` | `migrate` port of `scripts/es-migrate.sh`; until then use the script | 2 | 6 (least urgent) | Not started |
 
-The numbers give the planned order. All files live in `docs/prd/rust-backend-sub-prds/`.
+- `#` is a stable ID; **Priority** gives the order (Q14).
+- Priority 2 is the frontend: hub `docs/prd/vue-frontend-overview.md` (F0) + Vue scaffold in `frontend/` (F1).
+- All backend sub-PRD files live in `docs/prd/rust-backend-sub-prds/`.
 
 ## 8. Acceptance criteria (for this hub)
 1. Every module listed above has a planned sub-PRD in §7. Each sub-PRD opens with the §0 parent rule, and its §7 row links to it.

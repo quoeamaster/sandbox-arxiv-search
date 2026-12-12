@@ -113,9 +113,10 @@ The `arxiv-migrations` index is created by the runner, not by a migration. It ho
 1. On a clean cluster, `scripts/es-migrate.sh` applies 0001. The pipeline, both indices and the alias then exist, and `arxiv-migrations` has the record.
 2. A second run of `scripts/es-migrate.sh` applies nothing. `--status` lists 0001 as applied.
 3. `tests/es/smoke-arxiv-v1.sh` passes. It bulk-loads 1,000 dump lines plus three test docs: two with bad dates and one with an unknown field. It then checks:
+   - (Updated 2026-12-08) All ids are run-unique: `zz-test-smoke-<uuid>-<original id>`. Every check is scoped to the test's own docs, so it passes on an empty or a fully loaded index.
    - The bulk response has 0 errors, and `arxiv` resolves to `arxiv-v1`.
    - A `match` on `abstract` returns hits.
-   - `term categories.keyword: "cs.CG"` matches `0704.0002`.
+   - `term categories.keyword: "cs.CG"` matches `<run>-0704.0002`.
    - `_source.categories` is an array.
    - A `terms` aggregation on `categories.keyword` returns no values containing spaces.
    - Sample docs have `versions.created_dt`.

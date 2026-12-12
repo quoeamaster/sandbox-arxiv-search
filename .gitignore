@@ -28,3 +28,10 @@ node_modules/
 
 # Local environment (copy from .env.example)
 .env
+
+# Per-test stdout/stderr captures (generated)
+backend/tests/output/*
+
+# Elasticsearch logs (bind mount from compose.yml)
+logs/
+

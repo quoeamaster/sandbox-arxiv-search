@@ -40,7 +40,7 @@ pub struct GlobalArgs {
 pub enum Command {
     /// Run the REST API server
     Serve(ServeArgs),
-    /// Bulk-ingest an arXiv NDJSON dump into Elasticsearch (not implemented yet: sub-PRD #2)
+    /// Bulk-ingest an arXiv NDJSON dump into Elasticsearch (alias `arxiv`, bad docs to `arxiv-rogue-v1`)
     Ingest(IngestArgs),
 }
 
@@ -55,6 +55,32 @@ pub struct ServeArgs {
 pub struct IngestArgs {
     /// Path to the NDJSON dump, e.g. /data/arxiv-metadata-oai-snapshot.json
     pub file: PathBuf,
+
+    /// Read at most N lines (after --skip). Implies --light
+    #[arg(long, value_name = "N")]
+    pub limit: Option<u64>,
+
+    /// Skip the first N lines, e.g. to resume with the `last acked line` of a stopped run
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub skip: u64,
+
+    /// Light mode: leave index settings alone (default: heavy, refresh off during the load)
+    #[arg(long)]
+    pub light: bool,
+
+    /// Documents per _bulk request (each request is also capped at ~10 MB)
+    #[arg(long, value_name = "N", default_value_t = 1000,
+          value_parser = clap::value_parser!(u64).range(1..=100_000))]
+    pub batch_size: u64,
+
+    /// _bulk requests in flight
+    #[arg(long, value_name = "N", default_value_t = 4,
+          value_parser = clap::value_parser!(u64).range(1..=64))]
+    pub concurrency: u64,
+
+    /// Print the run report as JSON instead of text
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[cfg(test)]
@@ -94,6 +120,67 @@ mod tests {
         assert!(
             matches!(cli.command, Command::Serve(ref a) if a.bind.as_deref() == Some("127.0.0.1:9000"))
         );
+    }
+
+    // U11
+    #[test]
+    fn ingest_flags_and_defaults() {
+        let defaults = Cli::try_parse_from(["arxiv-search", "ingest", "/f.json"]).unwrap();
+        let Command::Ingest(d) = defaults.command else {
+            panic!("not ingest")
+        };
+        println!("{d:?}");
+        assert_eq!(
+            (
+                d.limit,
+                d.skip,
+                d.light,
+                d.batch_size,
+                d.concurrency,
+                d.json
+            ),
+            (None, 0, false, 1000, 4, false)
+        );
+
+        let all = Cli::try_parse_from([
+            "arxiv-search",
+            "ingest",
+            "/f.json",
+            "--limit",
+            "10",
+            "--skip",
+            "5",
+            "--light",
+            "--batch-size",
+            "200",
+            "--concurrency",
+            "8",
+            "--json",
+        ])
+        .unwrap();
+        let Command::Ingest(a) = all.command else {
+            panic!("not ingest")
+        };
+        println!("{a:?}");
+        assert_eq!(
+            (
+                a.limit,
+                a.skip,
+                a.light,
+                a.batch_size,
+                a.concurrency,
+                a.json
+            ),
+            (Some(10), 5, true, 200, 8, true)
+        );
+    }
+
+    #[test]
+    fn ingest_rejects_zero_batch_size_and_concurrency() {
+        for flag in ["--batch-size", "--concurrency"] {
+            let err = Cli::try_parse_from(["arxiv-search", "ingest", "/f.json", flag, "0"]);
+            assert!(err.is_err(), "{flag} 0 should be rejected");
+        }
     }
 
     #[test]

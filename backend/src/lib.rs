@@ -6,4 +6,5 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod es;
+pub mod ingest;
 pub mod logging;

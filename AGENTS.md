@@ -49,15 +49,21 @@ Run from `backend/`. Build output goes to `/target` (`CARGO_TARGET_DIR`), not `b
 cargo build                         # debug build
 cargo run -- --help                 # subcommands and global options
 cargo run -- serve                  # API on 0.0.0.0:8080 → http://localhost:8080/api/health on the host
-cargo run -- ingest /data/arxiv-metadata-oai-snapshot.json   # bulk-load the dump (stub until sub-PRD #2)
+cargo run --release -- ingest /data/arxiv-metadata-oai-snapshot.json   # full load (heavy mode)
+cargo run -- ingest /tmp/sample.json --light --json            # sample load, JSON report
 cargo test                          # unit + integration tests (integration tests need the real ES)
 cargo fmt                           # format code
 cargo clippy --all-targets -- -D warnings   # lint; warnings count as errors
 ```
 
 - **Global options** (all subcommands): `--es-url` (`ES_URL`), `--log-level` (`RUST_LOG`, default `info`) and `--env-file` (default: `.env` found from the current directory upwards). The precedence is CLI flag > env var > `.env` > default. `serve` also takes `--bind` (`BIND_ADDR`, default `0.0.0.0:8080`).
+- **API endpoints** (`serve`): `GET /api/health`, `GET /api/v1/search` (`q`, `operator` = `and` (default) \| `or`, `category`, `from`, `to`, `author`, `license`, `sort`, `page`, `size`) and `GET /api/v1/papers/{id}`. `CORS_ORIGINS` (comma-separated, in `.env`) enables CORS; unset = off. Detail: [sub-PRD #4](docs/prd/rust-backend-sub-prds/rest-api-search.md).
 - **Elasticsearch URL:** `ES_URL` is set only in the repo-root `.env` (template: `.env.example`). `compose.yml` passes it into the container with `env_file`. Don't hard-code it.
 - **Design:** see the hub PRD [docs/prd/rust-backend-overview.md](docs/prd/rust-backend-overview.md) and its sub-PRDs.
+- **Ingest flags:** `--limit N` (implies `--light`), `--skip N` (resume from the report's `last acked line`), `--light`, `--batch-size` (1000), `--concurrency` (4), `--json`. Exit codes: 0 done (rogue docs allowed), 1 failed docs or abort, 130 interrupted. Detail: [sub-PRD #2](docs/prd/rust-backend-sub-prds/bulk-ingest-cli.md).
+- **Helper scripts** (run from the repo root):
+  - `scripts/test-output.sh`: run every backend test on its own and keep stdout + stderr in `backend/tests/output/<test-file.rs>-<test-fn-name>.out`. Run it as the last step of a backend change, after `cargo fmt` / `clippy` / `cargo test` pass. Needs ES up. Not for edit–test loops.
+  - `scripts/prune-by-id.py FILE [--yes]`: delete exactly the docs that ingesting FILE created, by `_id`, from the alias `arxiv` (its write index) and `arxiv-rogue-v1`. Run it when a load of FILE failed or warned (before the next run), when a re-run of FILE needs a clean baseline, or after a manual sample load. Wait 60 s before re-ingesting the same ids. Not for test fixtures, not to reset the index. Smoke test: `tests/es/smoke-prune-by-id.sh`.
 - **Module files:** use `foo.rs` + `foo/bar.rs`, never `foo/mod.rs`. Clippy (`mod_module_files`) rejects `mod.rs`. Only exception: `tests/common/mod.rs`.
 - The data in `/data` is read-only. Never write there.
 - Ingesting the full dump (~5 GB) is slow. Test with a small sample first, e.g. `head -n 1000 /data/arxiv-metadata-oai-snapshot.json > /tmp/sample.json`.
@@ -87,7 +93,8 @@ The schema (mappings, ingest pipelines, aliases) is a series of numbered migrati
 ```bash
 scripts/es-migrate.sh               # apply pending migrations (tracked in the `arxiv-migrations` index)
 scripts/es-migrate.sh --status      # list applied / pending migrations
-tests/es/smoke-arxiv-v1.sh          # smoke test v1 on a 1000-line sample
+tests/es/smoke-arxiv-v2.sh          # smoke test the live schema (v2, via alias arxiv) on a 1000-line sample
+tests/es/test-arxiv-v2-pipeline.sh  # v2 pipeline unit test (_simulate, no writes)
 ```
 
 - Never edit an applied migration file. Add a new one with the next number (`NNNN_<action>_<index>.json`).

@@ -34,7 +34,7 @@ async fn mock_es(cluster_status: &str) -> MockServer {
 
 async fn get_health(es_url: &str) -> (StatusCode, Value) {
     let es = build_client(&Url::parse(es_url).unwrap()).unwrap();
-    let resp = router(AppState { es })
+    let resp = router(AppState::new(es))
         .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
         .await
         .unwrap();

@@ -86,15 +86,36 @@ fn ingest_missing_file_exits_1() {
 }
 
 #[test]
-fn ingest_readable_file_is_not_implemented() {
+fn ingest_with_unreachable_es_exits_1() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let out = bin()
-        .args(["--es-url", "http://localhost:9200", "ingest"])
+        // Port 1 on localhost: connection refused right away.
+        .args(["--es-url", "http://127.0.0.1:1", "ingest"])
         .arg(&manifest)
         .output()
         .unwrap();
+    println!("stderr:\n{}", stderr(&out));
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("ingest is not implemented yet (sub-PRD #2)"));
+    assert!(stderr(&out).contains("cannot prepare the index"));
+}
+
+// Sub-PRD #2 AC1
+#[test]
+fn ingest_help_lists_its_flags() {
+    let out = bin().args(["ingest", "--help"]).output().unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout);
+    println!("{help}");
+    for needle in [
+        "--limit",
+        "--skip",
+        "--light",
+        "--batch-size",
+        "--concurrency",
+        "--json",
+    ] {
+        assert!(help.contains(needle), "ingest --help is missing {needle}");
+    }
 }
 
 #[test]

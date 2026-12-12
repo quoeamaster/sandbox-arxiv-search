@@ -28,12 +28,17 @@ services:
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false  # local-only dev; never expose this port publicly
-      - ES_JAVA_OPTS=-Xms4g -Xmx4g    # lower to 2g if your Mac is tight on RAM
+      # heap = 50% of mem_limit; heap dumps go to the data volume, not the repo
+      - ES_JAVA_OPTS=-Xms3g -Xmx3g -XX:HeapDumpPath=/usr/share/elasticsearch/data
+      - ES_LOG_STYLE=file             # server log to files in ./logs/es (not `docker logs`)
+    mem_limit: 6g                     # OOM shows as OOMKilled=true in `docker inspect` (scripts/es-diagnose.sh)
+    # no restart policy: a crash stays visible
     ulimits:
       memlock: { soft: -1, hard: -1 }
       nofile: { soft: 65536, hard: 65536 }
     volumes:
       - esdata:/usr/share/elasticsearch/data  # - [DOCKER] volume
+      - ./logs/es:/usr/share/elasticsearch/logs  # server log, gc.log, hs_err_pid*.log; git-ignored - {MOUNT} point
     ports:
       - "127.0.0.1:9200:9200"         # optional: curl ES from the Mac, bound to localhost only
     healthcheck:

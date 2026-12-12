@@ -1,0 +1,198 @@
+{
+  "id": "0002",
+  "description": "Create arxiv-v2 (typed fields: keyword / text / text+keyword / date), its ingest pipeline, and reindex arxiv-v1 -> arxiv-v2 keeping external versions. No alias change.",
+  "steps": [
+    {
+      "method": "PUT",
+      "path": "/_ingest/pipeline/arxiv-v2-pipeline",
+      "body": {
+        "description": "arxiv-v2: split categories (raw dump only), drop v1-only versions fields (created_dt, created_parse_error), reroute docs with unknown fields to arxiv-rogue-v1",
+        "_meta": {
+          "schema_version": 2,
+          "migration": "0002"
+        },
+        "processors": [
+          {
+            "trim": {
+              "field": "categories",
+              "ignore_missing": true,
+              "if": "ctx.categories instanceof String"
+            }
+          },
+          {
+            "split": {
+              "field": "categories",
+              "separator": "\\s+",
+              "ignore_missing": true,
+              "if": "ctx.categories instanceof String"
+            }
+          },
+          {
+            "foreach": {
+              "field": "versions",
+              "ignore_missing": true,
+              "processor": {
+                "remove": {
+                  "field": [
+                    "_ingest._value.created_dt",
+                    "_ingest._value.created_parse_error"
+                  ],
+                  "ignore_missing": true
+                }
+              }
+            }
+          },
+          {
+            "script": {
+              "lang": "painless",
+              "params": {
+                "allowed": [
+                  "id",
+                  "submitter",
+                  "authors",
+                  "title",
+                  "comments",
+                  "journal-ref",
+                  "doi",
+                  "report-no",
+                  "categories",
+                  "license",
+                  "abstract",
+                  "versions",
+                  "update_date",
+                  "authors_parsed"
+                ],
+                "allowed_versions": [
+                  "version",
+                  "created"
+                ]
+              },
+              "source": "List unknown = new ArrayList(); for (def k : ctx.keySet()) { if (!k.startsWith('_') && !params.allowed.contains(k)) { unknown.add(k); } } if (ctx.versions instanceof List) { for (def v : ctx.versions) { if (v instanceof Map) { for (def k : v.keySet()) { if (!params.allowed_versions.contains(k)) { unknown.add('versions.' + k); } } } } } if (!unknown.isEmpty()) { ctx._index = 'arxiv-rogue-v1'; ctx.rogue_reason = 'unknown fields: ' + unknown; }"
+            }
+          }
+        ],
+        "on_failure": [
+          {
+            "set": {
+              "field": "rogue_reason",
+              "value": "pipeline failure in [{{ _ingest.on_failure_processor_type }}]: {{ _ingest.on_failure_message }}"
+            }
+          },
+          {
+            "set": {
+              "field": "_index",
+              "value": "arxiv-rogue-v1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/arxiv-v2",
+      "body": {
+        "settings": {
+          "number_of_shards": 1,
+          "number_of_replicas": 0,
+          "index.default_pipeline": "arxiv-v2-pipeline",
+          "index.refresh_interval": "-1"
+        },
+        "mappings": {
+          "_meta": {
+            "schema_version": 2,
+            "migration": "0002"
+          },
+          "dynamic": "strict",
+          "properties": {
+            "id": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "categories": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "license": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "authors_parsed": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "submitter": {
+              "type": "text",
+              "fields": {
+                "keyword": {
+                  "type": "keyword",
+                  "ignore_above": 256
+                }
+              }
+            },
+            "authors": {
+              "type": "text"
+            },
+            "report-no": {
+              "type": "text"
+            },
+            "title": {
+              "type": "text"
+            },
+            "comments": {
+              "type": "text"
+            },
+            "journal-ref": {
+              "type": "text"
+            },
+            "doi": {
+              "type": "text"
+            },
+            "abstract": {
+              "type": "text"
+            },
+            "update_date": {
+              "type": "date",
+              "format": "strict_date"
+            },
+            "versions": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "keyword",
+                  "ignore_above": 256
+                },
+                "created": {
+                  "type": "date",
+                  "format": "EEE, d MMM yyyy HH:mm:ss z||strict_date_optional_time",
+                  "locale": "en"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_reindex?wait_for_completion=true&refresh=true",
+      "body": {
+        "source": {
+          "index": "arxiv-v1",
+          "size": 1000
+        },
+        "dest": {
+          "index": "arxiv-v2",
+          "version_type": "external",
+          "pipeline": "arxiv-v2-pipeline"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/arxiv-v2/_settings",
+      "body": {
+        "index.refresh_interval": null
+      }
+    }
+  ]
+}
