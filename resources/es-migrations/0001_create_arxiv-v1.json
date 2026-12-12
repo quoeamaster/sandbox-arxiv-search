@@ -1,0 +1,121 @@
+{
+  "id": "0001",
+  "description": "Create arxiv-v1 (all fields text + .keyword), its ingest pipeline, the rogue index arxiv-rogue-v1 and the alias arxiv -> arxiv-v1",
+  "steps": [
+    {
+      "method": "PUT",
+      "path": "/_ingest/pipeline/arxiv-v1-pipeline",
+      "body": {
+        "description": "arxiv-v1: split categories, parse versions[].created, reroute docs with unknown fields to arxiv-rogue-v1",
+        "_meta": { "schema_version": 1, "migration": "0001" },
+        "processors": [
+          { "trim": { "field": "categories", "ignore_missing": true } },
+          { "split": { "field": "categories", "separator": "\\s+", "ignore_missing": true } },
+          {
+            "foreach": {
+              "field": "versions",
+              "ignore_missing": true,
+              "processor": {
+                "date": {
+                  "field": "_ingest._value.created",
+                  "target_field": "_ingest._value.created_dt",
+                  "formats": ["EEE, d MMM yyyy HH:mm:ss z"],
+                  "locale": "en",
+                  "timezone": "UTC",
+                  "on_failure": [
+                    { "set": { "field": "_ingest._value.created_parse_error", "value": true } }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "foreach": {
+              "field": "versions",
+              "ignore_missing": true,
+              "processor": {
+                "set": { "field": "_ingest._value.created_parse_error", "value": false, "override": false }
+              }
+            }
+          },
+          {
+            "script": {
+              "lang": "painless",
+              "params": {
+                "allowed": ["id", "submitter", "authors", "title", "comments", "journal-ref", "doi", "report-no",
+                            "categories", "license", "abstract", "versions", "update_date", "authors_parsed"],
+                "allowed_versions": ["version", "created", "created_dt", "created_parse_error"]
+              },
+              "source": "List unknown = new ArrayList(); for (def k : ctx.keySet()) { if (!k.startsWith('_') && !params.allowed.contains(k)) { unknown.add(k); } } if (ctx.versions instanceof List) { for (def v : ctx.versions) { if (v instanceof Map) { for (def k : v.keySet()) { if (!params.allowed_versions.contains(k)) { unknown.add('versions.' + k); } } } } } if (!unknown.isEmpty()) { ctx._index = 'arxiv-rogue-v1'; ctx.rogue_reason = 'unknown fields: ' + unknown; }"
+            }
+          }
+        ],
+        "on_failure": [
+          { "set": { "field": "rogue_reason", "value": "pipeline failure in [{{ _ingest.on_failure_processor_type }}]: {{ _ingest.on_failure_message }}" } },
+          { "set": { "field": "_index", "value": "arxiv-rogue-v1" } }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/arxiv-rogue-v1",
+      "body": {
+        "settings": { "number_of_shards": 1, "number_of_replicas": 0 },
+        "mappings": {
+          "_meta": { "schema_version": 1, "migration": "0001" },
+          "dynamic": false,
+          "properties": {
+            "rogue_reason": { "type": "text" },
+            "id": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } }
+          }
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/arxiv-v1",
+      "body": {
+        "settings": {
+          "number_of_shards": 1,
+          "number_of_replicas": 0,
+          "index.default_pipeline": "arxiv-v1-pipeline"
+        },
+        "mappings": {
+          "_meta": { "schema_version": 1, "migration": "0001" },
+          "dynamic": "strict",
+          "properties": {
+            "id":             { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "submitter":      { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "authors":        { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "title":          { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "comments":       { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "journal-ref":    { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "doi":            { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "report-no":      { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "categories":     { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "license":        { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "abstract":       { "type": "text" },
+            "update_date":    { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "authors_parsed": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "versions": {
+              "type": "object",
+              "properties": {
+                "version":             { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+                "created":             { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+                "created_dt":          { "type": "date" },
+                "created_parse_error": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_aliases",
+      "body": {
+        "actions": [ { "add": { "index": "arxiv-v1", "alias": "arxiv", "is_write_index": true } } ]
+      }
+    }
+  ]
+}

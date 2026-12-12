@@ -1,0 +1,8 @@
+{
+  "id": "0004",
+  "description": "Delete arxiv-v1 and arxiv-v1-pipeline (replaced by arxiv-v2 in 0002/0003). Irreversible: getting v1 back means a full reload. arxiv-rogue-v1 stays (v2 uses it).",
+  "steps": [
+    { "method": "DELETE", "path": "/arxiv-v1" },
+    { "method": "DELETE", "path": "/_ingest/pipeline/arxiv-v1-pipeline" }
+  ]
+}

@@ -22,10 +22,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && node --version && npm --version
 
 # Non-root user; give it ownership of the Cargo home and the volume mount points.
+# /usr/local/cargo/registry must exist in the image so the cargo-registry volume starts out owned by dev.
 RUN useradd -m -s /bin/bash dev \
-    && chown -R dev:dev /usr/local/cargo \
-    && mkdir -p /target /home/dev/.claude-config /workspace/frontend/node_modules \
-    && chown -R dev:dev /target /home/dev/.claude-config /workspace
+    && mkdir -p /target /usr/local/cargo/registry /home/dev/.claude-config /workspace/frontend/node_modules \
+    && chown -R dev:dev /target /usr/local/cargo /home/dev/.claude-config /workspace
 
 USER dev
 # Claude Code via the native installer (binary goes to ~/.local/bin, no npm needed).

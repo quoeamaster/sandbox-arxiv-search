@@ -12,7 +12,8 @@ Supporting files:
 
 ## 1. Aim / Goal
 
-<1–3 sentences: the outcome and why it matters.>
+- <outcome: what the reader ends up with>
+- <why it matters>
 
 <Optional boundary / constraint table:>
 
@@ -32,9 +33,8 @@ Supporting files:
 
 ### Step 1: <Action>
 
-<What to do and why. Full file content is in [Resources § 3.1](#31-pathtofile).>
-
-1. **<Key point>**: <explanation>
+- <action> (key lines in [Resources § 3.1](#31-pathtofile))
+- <reason or decision, a few words>
 
 ### Step N: Verify
 
@@ -48,8 +48,11 @@ Supporting files:
 
 ### 3.1 `<path/to/file>`
 
+- Real file: [`<path/to/file>`](<relative/link/to/file>). Never paste the whole file.
+- Key lines:
+
 ```<language>
-<full file content, secrets replaced with placeholders>
+<only the lines a step depends on, secrets replaced with placeholders>
 ```
 
 ---
@@ -61,7 +64,5 @@ All commands are run **<on the host / inside the container>**, from <directory>,
 ### 4.1 <Task>
 
 ```bash
-<command>
+<command>        # <what it does; any side effect or data loss>
 ```
-
-<1–2 sentences: why you'd run it, what it does, any side effects.>

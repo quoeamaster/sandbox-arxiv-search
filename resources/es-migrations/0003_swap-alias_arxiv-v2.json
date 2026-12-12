@@ -1,0 +1,16 @@
+{
+  "id": "0003",
+  "description": "Atomic alias swap: arxiv -> arxiv-v2 (write index), removed from arxiv-v1. arxiv-v1 is kept until a later migration deletes it.",
+  "steps": [
+    {
+      "method": "POST",
+      "path": "/_aliases",
+      "body": {
+        "actions": [
+          { "remove": { "index": "arxiv-v1", "alias": "arxiv" } },
+          { "add": { "index": "arxiv-v2", "alias": "arxiv", "is_write_index": true } }
+        ]
+      }
+    }
+  ]
+}

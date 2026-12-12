@@ -8,7 +8,7 @@ Supporting files:
 |------|---------|
 | `compose.yml` | Defines the `dev` (sandbox) and `elasticsearch` services, mounts, ports and volumes |
 | `docker/sandbox.Dockerfile` | Builds the sandbox image (Rust, Node.js, tooling, Claude Code, add a non-root user - application user) |
-| `.env` | Host-specific settings read automatically by Docker Compose (e.g. `ARXIV_DATA_DIR`) |
+| `.env` | Host-specific settings: Compose reads them for substitution (e.g. `ARXIV_DATA_DIR`), and `env_file` passes them into the `dev` container (e.g. `ES_URL`). Copy from `.env.example`. |
 
 ---
 
@@ -38,7 +38,9 @@ Everything else (your home directory, SSH keys, other projects, cloud credential
 ### Step 0: Prerequisites
 
 - Docker Desktop (or Docker Engine + Compose v2) installed and running.
-- About 6 GB of RAM to spare for Docker (Elasticsearch takes 4 GB heap by default).
+- Docker Desktop VM memory: 8 GB.
+  - Elasticsearch: `mem_limit: 6g`, 3 GB heap.
+  - `dev`: about 1.7 GB left. If `cargo build --release` gets killed, lower ES to a 4g limit and a 2g heap, or raise the VM.
 - The arXiv data dump downloaded somewhere on the host (default `~/data/arxiv`, check the `.env` file as well).
 
 ### Step 1: Write the sandbox Dockerfile
@@ -72,10 +74,13 @@ Create `compose.yml` at the repo root (full content in [Resources § 3.2](#32-co
 
 ### Step 3: Create the `.env` file
 
-Create `.env` at the repo root to point Compose at the data dump on **your** machine (see [Resources § 3.3](#33-env)). If omitted, `~/data/arxiv` is used.
+Copy `.env.example` to `.env` at the repo root (see [Resources § 3.3](#33-env)):
+- Set `ARXIV_DATA_DIR` to the data dump on **your** machine. If it's omitted, `~/data/arxiv` is used.
+- Keep `ES_URL`. The `dev` container needs it, because `compose.yml` loads `.env` into the container with `env_file`, and Compose fails if `.env` is missing.
 
 ```dotenv
 ARXIV_DATA_DIR=/absolute/path/to/your/arxiv/data
+ES_URL=http://elasticsearch:9200
 ```
 
 ### Step 4: Build and start
@@ -140,10 +145,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && node --version && npm --version
 
 # Non-root user; give it ownership of the Cargo home and the volume mount points.
+# /usr/local/cargo/registry must exist in the image so the cargo-registry volume starts out owned by dev.
 RUN useradd -m -s /bin/bash dev \
-    && chown -R dev:dev /usr/local/cargo \
-    && mkdir -p /target /home/dev/.claude-config /workspace/frontend/node_modules \
-    && chown -R dev:dev /target /home/dev/.claude-config /workspace
+    && mkdir -p /target /usr/local/cargo/registry /home/dev/.claude-config /workspace/frontend/node_modules \
+    && chown -R dev:dev /target /usr/local/cargo /home/dev/.claude-config /workspace
 
 USER dev
 # Claude Code via the native installer (binary goes to ~/.local/bin, no npm needed).
@@ -177,8 +182,8 @@ services:
       - cargo-registry:/usr/local/cargo/registry
       - node-modules:/workspace/frontend/node_modules   # keep node_modules off the macOS bind mount
       - claude-config:/home/dev/.claude-config          # Claude Code login, settings, history: survives rebuilds
+    env_file: .env                    # ES_URL and other app settings; .env is the single source of truth
     environment:
-      ES_URL: http://elasticsearch:9200
       CLAUDE_CONFIG_DIR: /home/dev/.claude-config
     ports:
       - "8080:8080"                   # Rust API: arxiv-search serve → http://localhost:8080
@@ -193,12 +198,17 @@ services:
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false  # local-only dev; never expose this port publicly
-      - ES_JAVA_OPTS=-Xms4g -Xmx4g    # lower to 2g if your Mac is tight on RAM
+      # heap = 50% of mem_limit; heap dumps go to the data volume, not the repo
+      - ES_JAVA_OPTS=-Xms3g -Xmx3g -XX:HeapDumpPath=/usr/share/elasticsearch/data
+      - ES_LOG_STYLE=file             # server log to files in ./logs/es (not `docker logs`)
+    mem_limit: 6g                     # OOM shows as OOMKilled=true in `docker inspect` (scripts/es-diagnose.sh)
+    # no restart policy: a crash stays visible
     ulimits:
       memlock: { soft: -1, hard: -1 }
       nofile: { soft: 65536, hard: 65536 }
     volumes:
       - esdata:/usr/share/elasticsearch/data
+      - ./logs/es:/usr/share/elasticsearch/logs  # server log, gc.log, hs_err_pid*.log; git-ignored
     ports:
       - "127.0.0.1:9200:9200"         # optional: curl ES from the Mac, bound to localhost only
     healthcheck:
@@ -221,9 +231,17 @@ volumes:
 # Absolute path on the HOST to the arXiv data dump; mounted read-only at /data.
 # Falls back to ~/data/arxiv when unset.
 ARXIV_DATA_DIR=/absolute/path/to/your/arxiv/data
+
+# Elasticsearch URL for the backend and the scripts in scripts/ and tests/es/.
+# compose.yml passes this file into the dev container (env_file: .env).
+ES_URL=http://elasticsearch:9200
 ```
 
-Docker Compose reads `.env` from the project root automatically; no flag is needed.
+Docker Compose reads `.env` from the project root automatically, with no flag needed, and uses it in two ways:
+- **Substitution:** `${ARXIV_DATA_DIR}` inside `compose.yml`.
+- **Container environment:** `env_file: .env` passes every key into the `dev` container. That's how `ES_URL` reaches `scripts/es-migrate.sh`, the smoke tests and the backend.
+
+The backend also reads `.env` itself (dotenvy), so a variable already set in the environment wins over the file. After changing `.env`, recreate the container with `docker compose up -d dev`.
 
 ---
 
@@ -322,3 +340,40 @@ docker compose down -v
 ```
 
 Stops the containers **and deletes all named volumes**. You will need to log in to Claude again, Rust and npm will rebuild from scratch, and Elasticsearch must be re-indexed. Use it for a clean slate or to free disk space. Files in the repo (`/workspace`) and the arXiv data on the host are **not** deleted.
+
+### 4.8 Elasticsearch went down: diagnose
+
+- PRD: [`docs/prd/es-memory-and-logging.md`](prd/es-memory-and-logging.md)
+- On the **host**, from the repo root (the `dev` container has no `docker` CLI):
+
+  ```bash
+  scripts/es-diagnose.sh                # state + verdict, docker events (24h), memory, log tail
+  SINCE=72h scripts/es-diagnose.sh      # wider events window
+  ```
+
+- Read the verdict:
+
+  | ExitCode | OOMKilled | Meaning | Action |
+  |---|---|---|---|
+  | 137 | true | ES hit `mem_limit: 6g` | lower the load, or raise `mem_limit` and keep the heap at 50% |
+  | 137 | false | killed from outside: Docker VM out of memory, or `docker kill` | stop other memory users (e.g. `cargo build --release`); raise the VM memory |
+  | 143 | – | normal stop (`docker stop` / `compose down`) | none |
+  | other | – | JVM crash | read `logs/es/hs_err_pid*.log` |
+
+- The logs are in `logs/es/` (git-ignored), readable from the host and from `dev`:
+  - `docker-cluster_server.json`: ES server log (`docker logs` no longer shows it, because `ES_LOG_STYLE=file`)
+  - `docker-cluster.log`: the same log as plain text, easier to `grep`
+  - `gc.log*`: GC pauses and heap use over time
+  - `hs_err_pid*.log`: only written when the JVM crashes
+- Heap dumps (`java_pid*.hprof`, about 3 GB) go to the `esdata` volume. Delete them after reading:
+
+  ```bash
+  docker exec arxiv-es sh -c 'ls -lh /usr/share/elasticsearch/data/*.hprof && rm /usr/share/elasticsearch/data/*.hprof'
+  ```
+
+- Start ES again and check it (in `dev`):
+
+  ```bash
+  docker compose up -d elasticsearch    # host
+  tests/es/smoke-es-memory.sh           # dev: limit, heap, log files
+  ```
