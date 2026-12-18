@@ -5,7 +5,7 @@ description: Writes how-to / setup / workflow documentation in docs/ using the p
 
 # Documentation Template
 
-Every how-to document in this repo uses the same four sections, in this order. A filled-in example is `docs/sandbox-setup.md`; the blank skeleton is [template.md](template.md).
+Every how-to document in this repo uses the same four sections, in this order. A filled-in example is `docs/sandbox-setup.md`; the blank skeleton is [template.md](templates/template.md).
 
 > **Action points only.** Write every section as bullets, numbered steps, tables or command blocks. Each bullet is something to do, to decide or to run. No background paragraphs. This applies to new docs, and to any section you add or update in an existing doc. Don't trim untouched sections retroactively.
 
@@ -15,7 +15,7 @@ Every how-to document in this repo uses the same four sections, in this order. A
 
 1. **Gather sources first.** Read every file the topic depends on (config files, Dockerfiles, scripts, `compose.yml`, existing notes in `docs/`). Don't document from memory.
 2. **Fill in the gaps by asking.** If the aim, audience, or a step is unclear, ask the user before writing.
-3. **Copy [template.md](template.md)** to `docs/<topic-kebab-case>.md` and fill in each section.
+3. **Copy [template.md](templates/template.md)** to `docs/<topic-kebab-case>.md` and fill in each section.
 4. **Cross-check.** Every file path, command, port, and volume named in the doc must match the real files. Use the real file names (for example `compose.yml`, not `compose.yaml`).
 5. **Report back** with the file path, a summary of each section, and anything you noticed in the sources that looks wrong or risky.
 

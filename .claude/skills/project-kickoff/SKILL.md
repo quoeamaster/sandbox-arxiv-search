@@ -25,7 +25,7 @@ Ask follow-ups only where answers are vague or conflict.
 
 ## Phase 2: PRD
 Fill templates/prd-template.md with the answers and save to
-docs/prd.md. Show it to the user and revise until they approve.
+docs/prd/backend/overview.md OR docs/prd/frontend/overview.md depending if the prd is for backend or frontend. Show it to the user and revise until they approve.
 
 ## Phase 3: Item plan
 Break the PRD into PR-sized items using templates/plan-template.md
@@ -33,8 +33,9 @@ Break the PRD into PR-sized items using templates/plan-template.md
 a thin end-to-end slice, every item has Out of scope).
 Save to docs/plan.md and get approval.
 
-## Phase 4: Repo setup
+<!-- ## Phase 4: Repo setup
 Copy templates/claude-md-template.md to CLAUDE.md, fill in the
 test and lint commands for the chosen stack.
+-->
 
 Finish by telling the user to run /build-item with the first item ID.

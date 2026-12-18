@@ -15,8 +15,7 @@ docs/plan.md whose dependencies are all done, tell the user which one
 it is, and confirm before continuing.
 
 ## Phase 0: Preflight
-1. Read CLAUDE.md and docs/plan.md. Read docs/prd.md only for the
-   sections this item touches.
+1. Read CLAUDE.md and (docs/prd/backend/overview.md OR docs/prd/frontend/overview.md) depending if the prd is for backend or frontend for the sections this item touches.
 2. Check that every item listed under "Depends on" is marked done.
    If one isn't, stop and tell the user.
 3. Check git status. If there are uncommitted changes, stop and ask.

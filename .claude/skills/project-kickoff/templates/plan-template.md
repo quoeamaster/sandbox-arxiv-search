@@ -1,6 +1,7 @@
 # Build plan: {{PROJECT_NAME}}
 
-PRD: docs/prd.md
+PRD: docs/prd/backend/overview.md OR docs/prd/frontend/overview.md depending if the prd is for backend or frontend
+
 Last updated: {{DATE}}
 
 ## Rules for every item

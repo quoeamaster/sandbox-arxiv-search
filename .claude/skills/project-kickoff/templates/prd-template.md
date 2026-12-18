@@ -1,12 +1,19 @@
-# {{PROJECT_NAME}}
+# PRD: {{PROJECT_NAME}}
 
-{{ONE_SENTENCE_PURPOSE}}
+- **Date:** {{DATE}}
+- **Status:** Draft | Approved
+- **purpose:** <What problem this solves and for whom, in 2–4 sentences.>
 
-## Stack
-- Backend: {{BACKEND}}
-- Frontend: {{FRONTEND}}
-- Database: {{DATABASE}}
-- Hosting: {{HOSTING}}
+## Users and use-case(s)
+- {User type}: what they need
+
+## Technical choices
+- Backend:
+- Frontend:
+- Database:
+- Hosting:
+- Auth:
+- External services:
 
 ## Commands
 - Install: `{{INSTALL_CMD}}`
@@ -15,7 +22,7 @@
 - Lint / format: `{{LINT_CMD}}`
 
 ## Key docs
-- Product requirements: docs/prd.md
+- Product requirements: `docs/{some-prd}.md`
 - Build plan and item list: docs/plan.md (source of truth for what
   to build next)
 
@@ -29,6 +36,9 @@
 - Write tests for each acceptance criterion.
 - Run the test and lint commands before saying you're done.
 - Don't add new dependencies without asking.
+
+## Success criteria
+How we'll know version 1 is done and working. Also act as acceptance criteria.
 
 ## Code conventions
 <!-- Fill in as the project grows: folder layout, naming, error
